@@ -39,7 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.datasource.url=jdbc:postgresql://${IT_DB_HOST:localhost}:${IT_DB_PORT:5432}/${IT_DB_NAME:schema_dev}",
         "spring.datasource.username=${IT_DB_USER:schema_dev}",
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}",
-        "spring.flyway.clean-disabled=false"
+        "spring.flyway.clean-disabled=false",
+        // 模型归属冻结（2026-11-30 阶段 1）关闭：
+        // 本 IT 用固定 appId=1 验证页面发布/ETag/回滚逻辑，而 IT 库的 app 表
+        // 里没有 id=1（app id 从 147 起）。开着冻结会让每次 publish 都因
+        // 「模型所属应用不存在」被拒，测不到发布逻辑本身。
+        // ⚠️ 生产必须保持默认 true——关闭等于允许对孤儿模型继续发布。
+        "flow.model-ownership.enabled=false"
 })
 class PageServiceIT {
 

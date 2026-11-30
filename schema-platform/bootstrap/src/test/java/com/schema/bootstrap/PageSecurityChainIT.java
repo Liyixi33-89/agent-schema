@@ -47,7 +47,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:postgresql://${IT_DB_HOST:localhost}:${IT_DB_PORT:5432}/${IT_DB_NAME:schema_dev}",
         "spring.datasource.username=${IT_DB_USER:schema_dev}",
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}",
-        "spring.flyway.clean-disabled=false"
+        "spring.flyway.clean-disabled=false",
+        // 模型归属冻结（2026-11-30 阶段 1）关闭：
+        // 本 IT 断言页面安全链（权限点、预览凭证、并发隔离），用固定 appId=1
+        // 而 IT 库的 app 表里没有 id=1。开着冻结会让 publish 全部被拒，
+        // 测不到安全链逻辑本身。
+        // ⚠️ 生产必须保持默认 true。
+        "flow.model-ownership.enabled=false"
 })
 class PageSecurityChainIT {
 

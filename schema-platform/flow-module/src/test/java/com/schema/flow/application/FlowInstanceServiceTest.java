@@ -15,6 +15,7 @@ import com.schema.platform.common.tenant.TenantInfo;
 import com.schema.platform.common.web.BizException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -82,6 +84,67 @@ class FlowInstanceServiceTest {
     }
 
     // ---------- 发起 ----------
+
+    @Test
+    @DisplayName("🔴 阶段1冻结：孤儿模型拒绝新发起（2026-11-26 事故后续）")
+    void rejectsStartForOrphanedModel() {
+        long defId = defRepo.addPublished(1L, linear());
+        engine.onStart = vars -> "inst-should-not-exist";
+        // 模型归属判定为「已断」——模拟 app 表被清空后模型残留的形态
+        FlowInstanceService frozen = FlowInstanceService.forTest(
+                defRepo, instRepo, engine, org, (tenantId, modelId) -> false);
+
+        asOperator(() -> {
+            BizException e = assertThrows(BizException.class,
+                    () -> frozen.start(1L, 500L, defId));
+            assertEquals(FlowErrors.MODEL_ORPHANED, e.code(),
+                    "孤儿模型必须拒绝新发起，否则继续制造无归属实例");
+        });
+
+        assertNull(instRepo.byInstance.get("inst-should-not-exist"),
+                "被拒绝时不得落库业务绑定");
+    }
+
+    @Test
+    @DisplayName("归属完好的模型正常发起（冻结不误伤）")
+    void allowsStartForIntactModel() {
+        long defId = defRepo.addPublished(1L, linear());
+        engine.onStart = vars -> "inst-ok";
+        FlowInstanceService intact = FlowInstanceService.forTest(
+                defRepo, instRepo, engine, org, (tenantId, modelId) -> true);
+
+        asOperator(() -> {
+            Map<String, Object> out = intact.start(1L, 500L, defId);
+            assertEquals("inst-ok", out.get("instanceId"));
+        });
+
+        assertNotNull(instRepo.byInstance.get("inst-ok"));
+    }
+
+    @Test
+    @DisplayName("🔴 冻结只拦发起，不拦办理（已有待办必须能办结）")
+    void orphanFreezeDoesNotBlockComplete() {
+        long defId = defRepo.addPublished(1L, linear());
+        // 一个「始终拒绝」的归属桩，模拟孤儿模型
+        FlowInstanceService frozen = FlowInstanceService.forTest(
+                defRepo, instRepo, engine, org, (tenantId, modelId) -> false);
+
+        // 构造一条冻结前就已存在的待办（不经过 start，模拟历史遗留实例）
+        instRepo.byInstance.put("inst-running", new java.util.HashMap<>(Map.of(
+                "instance_id", "inst-running", "tenant_id", TENANT, "model_id", 1L,
+                "record_id", 500L, "flow_def_id", defId, "status", "RUNNING")));
+        engine.tasks.put("task-1", new EngineTask("task-1", "inst-running", "a1", "审批",
+                List.of(OPERATOR), null, java.time.OffsetDateTime.now()));
+        engine.stateAfterComplete = "FINISHED";
+
+        asOperator(() -> {
+            // 办理必须成功——冻结绝不能延伸到 complete()，
+            // 否则等于用冻结掩盖数据问题（见文档阶段 1 的边界说明）
+            frozen.complete("task-1", true, "同意");
+        });
+
+        assertTrue(engine.completed.contains("task-1"), "已有待办必须能正常办结");
+    }
 
     @Test
     void startsInstanceForPublishedFlow() {

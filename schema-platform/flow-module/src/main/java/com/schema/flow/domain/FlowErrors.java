@@ -43,4 +43,15 @@ public final class FlowErrors {
     public static final String SCHEMA_INVALID = "FLOW_SCHEMA_INVALID";
     /** 转办等本期未实现能力（契约占位）。 */
     public static final String NOT_IMPLEMENTED = "FLOW_NOT_IMPLEMENTED";
+
+    /**
+     * 模型归属已断（2026-11-30 阶段 1 冻结）。
+     *
+     * 模型所属应用不存在（IT 全表清空事故遗留的孤儿模型）。
+     * 拒绝**新发起**流程，避免继续制造无归属实例。
+     *
+     * ⚠️ 只拦发起，不拦办理：已有待办必须能正常办结，
+     * 否则等于用冻结掩盖数据问题（见 docs/孤儿数据关联清单与修复方案.md 阶段 1）。
+     */
+    public static final String MODEL_ORPHANED = "MODEL_ORPHANED";
 }

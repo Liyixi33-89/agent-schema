@@ -55,6 +55,8 @@ public class FlowInstanceService {
     private final FlowNotifyPort notify;
     /** 业务记录访问校验（2026-11-27 授权缺口修复）；bootstrap 必须装配真实实现。 */
     private final RecordAccessPort recordAccess;
+    /** 模型归属校验（2026-11-30 阶段 1 冻结）；bootstrap 必须装配真实实现。 */
+    private final ModelOwnershipPort modelOwnership;
 
     /**
      * 通知端口是**可选依赖**（T7）。
@@ -68,9 +70,11 @@ public class FlowInstanceService {
     public FlowInstanceService(FlowDefinitionRepository defRepo, FlowInstanceRepository instRepo,
             FlowExecutionEngine engine, ApproverResolver.OrgQueryPort org,
             org.springframework.beans.factory.ObjectProvider<FlowNotifyPort> notifyProvider,
-            org.springframework.beans.factory.ObjectProvider<RecordAccessPort> recordAccessProvider) {
+            org.springframework.beans.factory.ObjectProvider<RecordAccessPort> recordAccessProvider,
+            org.springframework.beans.factory.ObjectProvider<ModelOwnershipPort> modelOwnershipProvider) {
         FlowNotifyPort provided = notifyProvider.getIfAvailable();
         RecordAccessPort access = recordAccessProvider.getIfAvailable();
+        ModelOwnershipPort ownership = modelOwnershipProvider.getIfAvailable();
         this.defRepo = defRepo;
         this.instRepo = instRepo;
         this.engine = engine;
@@ -84,12 +88,19 @@ public class FlowInstanceService {
                     + "（仅限本模块单测；生产必须是 RecordAccessAdapter）");
         }
         this.recordAccess = access != null ? access : RecordAccessPort.ALLOW_ALL;
+        // 2026-11-30 阶段 1 冻结：缺装配则孤儿模型可继续发起，须显式告警
+        if (ownership == null) {
+            log.warn("ModelOwnershipPort 未装配：孤儿模型的流程发起冻结不会生效"
+                    + "（仅限本模块单测；生产必须是 ModelOwnershipAdapter）");
+        }
+        this.modelOwnership = ownership != null ? ownership : ModelOwnershipPort.ALLOW_ALL;
     }
 
     /** 唯一具体构造器（构造器只有一个 @Autowired 版本，此处为包私有实现细节）。 */
     private FlowInstanceService(FlowDefinitionRepository defRepo, FlowInstanceRepository instRepo,
             FlowExecutionEngine engine, ApproverResolver.OrgQueryPort org, Void ignored,
-            FlowNotifyPort notify, RecordAccessPort recordAccess) {
+            FlowNotifyPort notify, RecordAccessPort recordAccess,
+            ModelOwnershipPort modelOwnership) {
         this.defRepo = defRepo;
         this.instRepo = instRepo;
         this.engine = engine;
@@ -97,6 +108,7 @@ public class FlowInstanceService {
         this.notify = notify != null ? notify
                 : new com.schema.flow.infrastructure.NoopFlowNotifyPort();
         this.recordAccess = recordAccess != null ? recordAccess : RecordAccessPort.ALLOW_ALL;
+        this.modelOwnership = modelOwnership != null ? modelOwnership : ModelOwnershipPort.ALLOW_ALL;
     }
 
     /**
@@ -111,7 +123,7 @@ public class FlowInstanceService {
             ApproverResolver.OrgQueryPort org) {
         return new FlowInstanceService(defRepo, instRepo, engine, org, null,
                 new com.schema.flow.infrastructure.NoopFlowNotifyPort(),
-                RecordAccessPort.ALLOW_ALL);
+                RecordAccessPort.ALLOW_ALL, ModelOwnershipPort.ALLOW_ALL);
     }
 
     /** 单测工厂（带通知桩，用于断言「发了什么通知」）。 */
@@ -119,7 +131,7 @@ public class FlowInstanceService {
             FlowInstanceRepository instRepo, FlowExecutionEngine engine,
             ApproverResolver.OrgQueryPort org, FlowNotifyPort notify) {
         return new FlowInstanceService(defRepo, instRepo, engine, org, null, notify,
-                RecordAccessPort.ALLOW_ALL);
+                RecordAccessPort.ALLOW_ALL, ModelOwnershipPort.ALLOW_ALL);
     }
 
     /**
@@ -131,7 +143,21 @@ public class FlowInstanceService {
     static FlowInstanceService forTest(FlowDefinitionRepository defRepo,
             FlowInstanceRepository instRepo, FlowExecutionEngine engine,
             ApproverResolver.OrgQueryPort org, FlowNotifyPort notify, RecordAccessPort recordAccess) {
-        return new FlowInstanceService(defRepo, instRepo, engine, org, null, notify, recordAccess);
+        return new FlowInstanceService(defRepo, instRepo, engine, org, null, notify, recordAccess,
+                ModelOwnershipPort.ALLOW_ALL);
+    }
+
+    /**
+     * 单测工厂（带模型归属桩）。
+     *
+     * 阶段 1 冻结（2026-11-30）后新增：断言「孤儿模型拒绝新发起」用。
+     */
+    static FlowInstanceService forTest(FlowDefinitionRepository defRepo,
+            FlowInstanceRepository instRepo, FlowExecutionEngine engine,
+            ApproverResolver.OrgQueryPort org, ModelOwnershipPort modelOwnership) {
+        return new FlowInstanceService(defRepo, instRepo, engine, org, null,
+                new com.schema.flow.infrastructure.NoopFlowNotifyPort(),
+                RecordAccessPort.ALLOW_ALL, modelOwnership);
     }
 
     /**
@@ -160,6 +186,23 @@ public class FlowInstanceService {
         // 不回答「这条业务记录你能不能碰」。缺这一步，同租户任意用户可对
         // 别人的记录发起流程——甚至对不存在的记录发起（凭空造实例）。
         assertRecordAccessible(t, modelId, recordId, "发起流程");
+
+        // 模型归属冻结（2026-11-30 阶段 1）：
+        // 模型所属应用不存在时拒绝**新发起**。
+        //
+        // 为什么需要：2026-11-26 的 IT 全表清空把 app 表清掉后，
+        // 残留模型的 app_id 指向不存在的应用（孤儿模型）。这类模型的
+        // 运行时入口已断，但接口仍可调用——继续放行只会制造更多
+        // 「有实例、没归属」的数据，加重后续处置负担。
+        //
+        // 边界：**只拦发起，不拦办理**。complete() 不走这里——
+        // 已有待办必须能正常办结，否则等于用冻结掩盖数据问题
+        // （见 docs/孤儿数据关联清单与修复方案.md 阶段 1）。
+        if (!modelOwnership.isModelOwnershipIntact(t.tenantId(), modelId)) {
+            throw new BizException(FlowErrors.MODEL_ORPHANED,
+                    "该业务模型所属应用已不存在，不能发起新流程",
+                    Map.of("modelId", modelId));
+        }
 
         FlowSchema schema = FlowSchemaMapper.fromJson(String.valueOf(def.get("flow_schema")));
         String processKey = String.valueOf(def.get("flow_key"));

@@ -59,7 +59,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         // 本 IT 验证的是引擎状态机（发起/办理/驳回/挂起），用固定假 recordId
         // （7001/7002…）且不造物理表数据。记录级授权要查真实记录，这里关闭。
         // ⚠️ 生产必须保持默认 true——关闭等于允许对任意记录发起流程。
-        "flow.record-access.enabled=false"
+        "flow.record-access.enabled=false",
+        // 同理：模型归属冻结（2026-11-30 阶段 1）要查 meta_model + app，
+        // 而本 IT 用假 modelId（不存在于 meta_model），必须关闭——
+        // 否则每次 start() 都会被判为「孤儿模型」而拒绝。
+        // ⚠️ 生产必须保持默认 true——关闭等于允许对孤儿模型继续发起流程。
+        "flow.model-ownership.enabled=false"
 })
 class FlowIT {
 
