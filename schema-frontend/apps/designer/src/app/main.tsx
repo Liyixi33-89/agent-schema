@@ -15,6 +15,8 @@ import { useSession } from './shellShared';
 import LoginPanel from './LoginPanel';
 import { Workspace } from '../features/workspace';
 import AppSettings from './AppSettings';
+import { accountStorageKey } from '@schema/auth-sdk';
+
 
 function App(): React.ReactElement {
   const [session, logout] = useSession();
@@ -28,7 +30,7 @@ function App(): React.ReactElement {
     return (
       <ConfigProvider>
         <LoginPanel onLogin={(account) => {
-          localStorage.setItem('schema_account', account);
+          localStorage.setItem(accountStorageKey(), account);
           window.location.reload();
         }} />
       </ConfigProvider>

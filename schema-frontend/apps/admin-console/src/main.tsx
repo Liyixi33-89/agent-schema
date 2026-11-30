@@ -7,8 +7,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button, Card, ConfigProvider, Form, Input, Layout, Tabs, Typography, Space, message } from 'antd';
 import {
-  broadcastLogout, initCsrf, login as sdkLogin, logout as sdkLogout, watchAuthChannel,
-} from '@schema/auth-sdk';
+  broadcastLogout, initCsrf, login as sdkLogin, logout as sdkLogout, watchAuthChannel, accountStorageKey, tenantStorageKey } from '@schema/auth-sdk';
 import { errOf, setSessionExpiredHandler } from './api';
 import { UsagePage } from './features/usage';
 import { MembersPage } from './features/members';
@@ -31,8 +30,8 @@ function LoginPanel({ onLogin }: { onLogin: (account: string) => void }): React.
         try {
           await sdkLogin(BASE, v);
           sessionStorage.setItem('schema_session', '1');
-          localStorage.setItem('schema_account', v.account);
-          localStorage.setItem('schema_tenant', localStorage.getItem('schema_tenant') ?? '1');
+          localStorage.setItem(accountStorageKey(), v.account);
+          localStorage.setItem(tenantStorageKey(), localStorage.getItem(tenantStorageKey()) ?? '1');
           onLogin(v.account);
         } catch (e) {
           message.error(errOf(e));
@@ -55,7 +54,7 @@ function LoginPanel({ onLogin }: { onLogin: (account: string) => void }): React.
 function App(): React.ReactElement {
   const [session, setSession] = React.useState<SessionState | null>(() =>
     sessionStorage.getItem('schema_session') === '1'
-      ? { account: localStorage.getItem('schema_account') ?? '' }
+      ? { account: localStorage.getItem(accountStorageKey()) ?? '' }
       : null,
   );
   React.useEffect(() => { document.title = 'Schema 管理端'; }, []);

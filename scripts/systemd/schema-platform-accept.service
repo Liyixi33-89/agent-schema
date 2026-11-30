@@ -21,6 +21,12 @@ WorkingDirectory=/opt/schema/staging/accept/current
 EnvironmentFile=/etc/schema-accept.env
 EnvironmentFile=/opt/schema/staging/accept/version.env
 
+# 2026-11-30 P1：验收面使用独立的 Session Cookie 前缀。
+# 主站用 schema_*，验收用 schema_accept_*——同名 Cookie 冲突的根治手段。
+# 值必须与前端构建期 VITE_API_BASE=/accept 推导出的名字一致，
+# 否则前端读不到 CSRF（登录全崩）。改动需前后端同时发布。
+Environment=SESSION_COOKIE_PREFIX=schema_accept
+
 # ------------------------------------------------------------------
 # 启动命令
 #

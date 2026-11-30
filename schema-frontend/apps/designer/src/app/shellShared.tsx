@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { message, Tag } from 'antd';
-import { broadcastLogout, logout as sdkLogout, watchAuthChannel } from '@schema/auth-sdk';
+import { broadcastLogout, logout as sdkLogout, watchAuthChannel, accountStorageKey } from '@schema/auth-sdk';
 import { ApiClient } from '../shared/api';
 export interface Session {
   account: string;
@@ -16,7 +16,7 @@ export function useSession(): [Session | null, () => void] {
   // Cookie 通道：本地不存凭证——首屏以会话标记过渡（真实登录态由服务端 401 判定兜底）
   const [session, setSession] = React.useState<Session | null>(() =>
     sessionStorage.getItem('schema_session') === '1'
-      ? { account: localStorage.getItem('schema_account') ?? '' } : null,
+      ? { account: localStorage.getItem(accountStorageKey()) ?? '' } : null,
   );
   const expire = React.useCallback(() => {
     sessionStorage.removeItem('schema_session');

@@ -9,6 +9,8 @@ import { Menu, Typography } from 'antd';
 import { RequestClient } from '../shared/request';
 import type { MenuProps } from 'antd';
 import { AppThemeProvider } from './AppThemeProvider';
+import { tenantStorageKey } from '@schema/auth-sdk';
+
 
 export interface NavNode {
   id: string;
@@ -123,9 +125,9 @@ export function AppShell({ client, appId, children, onPageSelect }: {
 
 /** 租户切换缓存清理（spec：schema_tenant 变更即失效全部 ETag 缓存）。 */
 export function watchTenantChange(onChange: () => void): () => void {
-  let last = localStorage.getItem('schema_tenant');
+  let last = localStorage.getItem(tenantStorageKey());
   const timer = window.setInterval(() => {
-    const cur = localStorage.getItem('schema_tenant');
+    const cur = localStorage.getItem(tenantStorageKey());
     if (cur !== last) {
       last = cur;
       // 租户切换：清全部页面级 Schema/ETag 缓存（隔离边界）
