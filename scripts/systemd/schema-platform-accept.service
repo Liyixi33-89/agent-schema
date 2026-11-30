@@ -1,0 +1,88 @@
+[Unit]
+Description=Schema Platform (Acceptance)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=schema-accept
+Group=schema-accept
+WorkingDirectory=/opt/schema/staging/accept/current
+
+# ------------------------------------------------------------------
+# 配置来源（两层）
+#   /etc/schema-accept.env   静态：DB / 开关 / 存储路径（root:root 600）
+#   .../accept/version.env   动态：APP_VERSION / GIT_COMMIT，每次发布由脚本重写
+#
+# ⚠️ 版本不能写死在单元里：否则探针 commit 永远等于首次安装版本，
+#    发布验证「探针 commit == 目标版本」就失效了。
+# ------------------------------------------------------------------
+EnvironmentFile=/etc/schema-accept.env
+EnvironmentFile=/opt/schema/staging/accept/version.env
+
+# ------------------------------------------------------------------
+# 启动命令
+#
+# 关键：所有路径**显式指定**，不依赖工作目录猜测。
+#
+# 代码默认值（2026-11-30 核查 NodeBuildWorker / ArtifactStorage / LocalFsStorage）：
+#   build.worker-dir    默认 ""             → 相对 cwd 探测，发布切版本后可能错位
+#   build.artifact-dir  默认 ./data/artifacts → 相对 cwd，切版本即丢产物
+#   file.local-dir      默认 ./data/files     → 同上
+# 三个都必须改成验收专属的**绝对持久路径**。
+# ------------------------------------------------------------------
+ExecStart=/usr/lib/jvm/jre-21-konajdk/bin/java \
+    -Xms128m -Xmx512m \
+    -jar /opt/schema/staging/accept/current/schema-platform.jar \
+    --server.address=127.0.0.1 \
+    --server.port=18081 \
+    --spring.datasource.url=${DB_URL} \
+    --spring.datasource.username=${DB_USER} \
+    --spring.datasource.password=${DB_PASS} \
+    --flowable.process.enabled=${FLOWABLE_ENABLED} \
+    --spring.flyway.clean-disabled=true \
+    --build.worker-dir=/opt/schema/staging/accept/worker \
+    --build.artifact-dir=/opt/schema/staging/accept/data/artifacts \
+    --file.local-dir=/opt/schema/staging/accept/data/files
+
+# 堆 512m 的依据：机器 3.6G 内存 / 已用 2.5G / **无 swap**，
+# 验收与生产两 JVM 常驻。当前验收进程实测 RSS 约 358M，512m 足够；
+# 给更大堆会在内存峰值时触发 OOM Killer 连带杀生产。
+# ⚠️ 注意 -Xmx 是堆上限，不含 esbuild 子进程与 Node 运行时开销。
+
+Restart=on-failure
+RestartSec=5
+# 有活跃审批实例，停机需正常 flush
+TimeoutStopSec=45
+# 无 swap + Flyway + Flowable 初始化，实测启动可能要 60-120s
+TimeoutStartSec=180
+
+# ------------------------------------------------------------------
+# 安全加固
+# ------------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 可写：仅验收专属的持久数据目录 + 日志（产物/附件/日志）
+ReadWritePaths=/opt/schema/staging/accept/data /opt/schema/staging/accept/logs
+# 只读但需要能读：Worker 产物（root 管理，服务账号只读）
+ReadOnlyPaths=/opt/schema/staging/accept/worker
+# 纵深防御：验收服务不得碰生产数据与生产产物
+InaccessiblePaths=/opt/schema/data /opt/schema/current
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=schema-accept
+
+[Install]
+WantedBy=multi-user.target
