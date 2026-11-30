@@ -28,15 +28,25 @@ public class PageCommandService {
     private final PagePermGate perms;
     private final PageSchemaValidator validator;
     private final org.springframework.context.ApplicationEventPublisher events;
+    /** 模型归属校验（2026-11-30 阶段 1 冻结）；bootstrap 必须装配真实实现。 */
+    private final ModelOwnershipPort modelOwnership;
 
     public PageCommandService(PageRepository pages, FieldReferencePort references,
             PagePermGate perms, PageSchemaValidator validator,
-            org.springframework.context.ApplicationEventPublisher events) {
+            org.springframework.context.ApplicationEventPublisher events,
+            org.springframework.beans.factory.ObjectProvider<ModelOwnershipPort> ownershipProvider) {
         this.pages = pages;
         this.references = references;
         this.perms = perms;
         this.validator = validator;
         this.events = events;
+        ModelOwnershipPort ownership = ownershipProvider == null ? null : ownershipProvider.getIfAvailable();
+        if (ownership == null) {
+            org.slf4j.LoggerFactory.getLogger(PageCommandService.class).warn(
+                    "ModelOwnershipPort 未装配：孤儿模型的页面发布冻结不会生效"
+                            + "（仅限本模块单测；生产必须是 ModelOwnershipAdapter）");
+        }
+        this.modelOwnership = ownership != null ? ownership : ModelOwnershipPort.ALLOW_ALL;
     }
 
     // ---------- 页面 CRUD（§A.1） ----------
@@ -174,6 +184,23 @@ public class PageCommandService {
         for (Long pageId : pageIds) {
             PageAggregate page = loadForTenant(pageId);
             assertAppConsistent(page, appId);
+
+            // 模型归属冻结（2026-11-30 阶段 1）：
+            // 页面引用的模型若是孤儿（所属应用已不存在），拒绝**新的发布**。
+            //
+            // 为什么需要：2026-11-26 的 IT 全表清空把 app/meta_model 清掉后，
+            // 残留页面仍可发布新版本，制造「有发布记录、没归属」的数据。
+            //
+            // 边界：只拦发布，不影响运行时读取已发布内容（getPublished 不走这里）——
+            // 已发布的页面必须能继续被访问，否则等于用冻结掩盖数据问题。
+            Long refModelId = page.modelId();
+            if (refModelId != null && refModelId > 0
+                    && !modelOwnership.isModelOwnershipIntact(tenant.tenantId(), refModelId)) {
+                throw new BizException("MODEL_ORPHANED",
+                        "页面 " + pageId + " 引用的业务模型所属应用已不存在，不能发布",
+                        Map.of("pageId", pageId, "modelId", refModelId));
+            }
+
             String draftJson = pages.findDraft(tenant.tenantId(), pageId)
                     .orElseThrow(() -> BizException.pageNotFound("页面 " + pageId));
             Map<String, Object> schema = Json.readMap(draftJson);
