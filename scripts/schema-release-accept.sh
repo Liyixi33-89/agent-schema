@@ -8,7 +8,9 @@
 #
 # 与生产脚本 schema-release.sh 的差异（有意为之）：
 #   · 目标根目录 /opt/schema/staging/accept（生产是 /opt/schema）
-#   · 后端是裸 java 进程（非 systemd），切换 = 按端口停旧 → 起新
+#   · 后端由 systemd 管理（schema-platform-accept.service），切换 = systemctl restart
+#     ⚠️ 2026-11-30 变更：原为「裸 java 进程 + 按端口 stop + nohup 启动」，已改 systemd 托管。
+#     旧实现保留为 *_legacy 函数，设 ACCEPT_START_MODE=legacy 可应急切回（仅回滚用，勿常规使用）。
 #   · 探针端口 18081，入口是 /accept/{designer,runtime,admin}/
 #   · 版本注入走环境变量 APP_VERSION/GIT_COMMIT（DeploymentProbeFilter 读这两个）
 #
@@ -37,6 +39,17 @@ DB_URL=jdbc:postgresql://127.0.0.1:5432/schema_acceptance
 DB_USER=schema_accept
 DB_PASS=schema_accept_only_2026
 WAIT_TIMEOUT=150
+# ------------------------------------------------------------------
+# 进程管理方式（2026-11-30）
+#   systemd（默认）：由 schema-platform-accept.service 托管。
+#     监听地址 / 环境变量 / 安全加固全部在单元文件里，
+#     本脚本只负责「写版本 → restart → 验证」。
+#   legacy（应急）：旧的 nohup 裸启动，仅在 systemd 出问题时回滚用。
+# ------------------------------------------------------------------
+UNIT=schema-platform-accept.service
+START_MODE="${ACCEPT_START_MODE:-systemd}"
+LOG_DIR=$ROOT/logs
+VERSION_ENV=$ROOT/version.env
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -114,48 +127,114 @@ db_current() {
         "SELECT max(split_part(version,'.',1)::int) FROM flyway_schema_history WHERE success" 2>/dev/null || echo 0
 }
 
-# 按端口停后端（不能按 jar 名：实际命令是 java -jar schema-platform.jar --server.port=18081）
+# ==================================================================
+# 端口占用检查（systemd / legacy 共用）
+#
+# 为什么仍需要它：systemctl stop 后端口若仍被占用，说明有游离进程
+# （例如历史上手工 nohup 启动的实例）。此时必须报错而不是盲目启动——
+# 否则新实例因端口冲突起不来，旧进程继续对外服务，版本静默不一致。
+# ==================================================================
+port_free() { ! ss -lntp 2>/dev/null | grep -q ":$PORT "; }
+
+port_holders() {
+    ss -lntp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ' || true
+}
+
+assert_port_free() {
+    if ! port_free; then
+        die "端口 $PORT 仍被占用（pid: $(port_holders)）——可能是手工启动的游离进程，请先人工确认"
+    fi
+}
+
+# ==================================================================
+# systemd 模式：停止
+# ==================================================================
 stop_backend() {
+    if [ "$START_MODE" = "legacy" ]; then
+        stop_backend_legacy
+        return $?
+    fi
+    log "停止 systemd 服务 $UNIT"
+    systemctl stop "$UNIT" 2>/dev/null || true
+    # TimeoutStopSec=45，这里给 50s 余量等真正退出
+    local waited=0
+    while [ $waited -lt 50 ]; do
+        systemctl is-active --quiet "$UNIT" || break
+        sleep 2; waited=$((waited + 2))
+    done
+    if systemctl is-active --quiet "$UNIT"; then
+        die "$UNIT 停止超时——人工介入: journalctl -u $UNIT -n 50"
+    fi
+    assert_port_free
+    log "已停止（端口 $PORT 已释放）"
+}
+
+# ==================================================================
+# systemd 模式：启动
+#
+# 版本注入改为写 version.env（单元用 EnvironmentFile 读取）。
+# 不能像旧方式把变量塞进 nohup 的环境——systemd 不继承调用者环境。
+# ==================================================================
+start_backend() { # version
+    local version="$1"
+    if [ "$START_MODE" = "legacy" ]; then
+        start_backend_legacy "$version"
+        return $?
+    fi
+    log "写入版本信息 -> $VERSION_ENV"
+    local tmp; tmp=$(mktemp "$VERSION_ENV.tmp.XXXXXX")
+    printf 'APP_VERSION=%s\nGIT_COMMIT=%s\n' "$version" "$version" > "$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$VERSION_ENV"
+
+    assert_port_free
+    log "启动 systemd 服务 $UNIT（版本 $version）"
+    systemctl start "$UNIT" || die "systemctl start 失败: journalctl -u $UNIT -n 50"
+    log "已启动（等待就绪由 verify_release 判定）"
+}
+
+# ==================================================================
+# legacy 实现（应急回滚用，不删除）
+#
+# ⚠️ 仅 ACCEPT_START_MODE=legacy 时使用。常规发布必须走 systemd——
+# 旧方式以 root 跑 java、监听所有地址、重启即失，正是本次要修的问题。
+# ==================================================================
+stop_backend_legacy() {
     local pids
     pids=$(ss -lntp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u || true)
     if [ -n "$pids" ]; then
-        log "停止端口 $PORT 上的进程: $pids"
+        log "[legacy] 停止端口 $PORT 上的进程: $pids"
         for p in $pids; do kill "$p" 2>/dev/null || true; done
         for _ in $(seq 1 25); do
-            ss -lntp 2>/dev/null | grep -q ":$PORT " || break
+            port_free && break
             sleep 1
         done
-        if ss -lntp 2>/dev/null | grep -q ":$PORT "; then
-            log "优雅停止超时，强制终止"
-            pids=$(ss -lntp 2>/dev/null | grep ":$PORT " | grep -oP 'pid=\K[0-9]+' | sort -u || true)
+        if ! port_free; then
+            log "[legacy] 优雅停止超时，强制终止"
+            pids=$(port_holders)
             for p in $pids; do kill -9 "$p" 2>/dev/null || true; done
             sleep 2
         fi
     fi
-    ss -lntp 2>/dev/null | grep -q ":$PORT " && die "端口 $PORT 仍被占用，无法启动新版本"
-    return 0
+    assert_port_free
 }
 
-start_backend() { # version
+start_backend_legacy() { # version
     local version="$1"
     cd "$CURRENT" || die "current 目录不可用"
-    # 版本注入：DeploymentProbeFilter 读 APP_VERSION / GIT_COMMIT 环境变量
-    #
-    # ⚠️ 关键：`9>&-` 关闭 fd 9（发布锁）。
-    #    acquire_lock 用 `exec 9>"$LOCK"` 打开锁文件，nohup 启动的后端进程
-    #    **默认继承所有 fd**，于是长期持锁 → 下次发布必报
-    #    「已有发布任务运行中」，且锁永远不释放（因为服务常驻）。
-    #    实测踩到：flock 被健康运行的 java 进程持有，导致后续部署全部失败。
+    mkdir -p "$LOG_DIR"
+    # 旧实现默认不带 --server.address；这里补上，避免 legacy 回滚又把端口暴露到所有地址
     APP_VERSION="$version" GIT_COMMIT="$version" \
       FLOWABLE_ENABLED=true \
       nohup "$JAVA" -jar schema-platform.jar \
         --server.port=$PORT \
+        --server.address=127.0.0.1 \
         --spring.datasource.url="$DB_URL" \
         --spring.datasource.username="$DB_USER" \
         --spring.datasource.password="$DB_PASS" \
         --flowable.process.enabled=true \
-        > "$ROOT/backend.log" 2>&1 9>&- &
-    log "已启动 PID=$!（版本 $version，已关闭从父进程继承的锁 fd）"
+        > "$LOG_DIR/backend.log" 2>&1 9>&- &
+    log "[legacy] 已启动 PID=$!（版本 $version；以调用者身份运行，应尽快切回 systemd）"
 }
 
 switch_to() { # version
@@ -357,7 +436,17 @@ cmd_status() {
     echo "== current -> $(readlink -f "$CURRENT" 2>/dev/null || echo '<无>')"
     [ -f "$STATE" ] && cat "$STATE"
     echo "== 库迁移水位: v$(db_current)"
-    echo "== 后端: $(ss -lntp 2>/dev/null | grep ":$PORT " >/dev/null && echo "运行中(端口 $PORT)" || echo 未运行)"
+    if [ "$START_MODE" = "legacy" ]; then
+        echo "== 后端[legacy]: $(port_free && echo 未运行 || echo "运行中(端口 $PORT)")"
+    else
+        echo "== 后端[systemd]: $(systemctl is-active "$UNIT" 2>/dev/null || echo unknown)"
+        if port_free; then
+            echo "== 端口 $PORT: 空闲"
+        else
+            echo "== 端口 $PORT: 监听中 pid=$(port_holders)"
+        fi
+        echo "== 版本: $(cat "$VERSION_ENV" 2>/dev/null | tr "\n" " ")"
+    fi
     echo "== probe: $(probe_json)"
     echo "== releases:"
     for d in $(ls -1t "$RELEASES" 2>/dev/null | head -5); do
