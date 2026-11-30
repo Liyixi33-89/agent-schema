@@ -4,6 +4,7 @@ import com.schema.iam.application.AuthService;
 import com.schema.iam.infrastructure.security.SessionCookies;
 import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
+import com.schema.platform.common.web.BizException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -117,8 +118,33 @@ public class AuthController {
     @PostMapping("/api/org/members")
     public Map<String, Object> createMember(@RequestBody Map<String, Object> body, HttpServletRequest req) {
         TenantInfo ctx = TenantContext.get();
-        return auth.createMember(ctx.tenantId(), str(body.get("username")), str(body.get("name")),
-                lng(body.get("deptId")), str(body.get("initialPassword")),
+        // 2026-11-30 P0 修复：必填项前置校验。
+        //
+        // 背景：本接口历史上只读 body.get("username")，调用方若传 "account"
+        // 会得到 account=null；同时 name 可能被误填为密码明文。两者叠加后
+        // MySQL/PostgreSQL 的 NOT NULL 约束报错，而驱动的
+        // "Detail: Failing row contains (...)" 会把**整行参数**打进日志 ——
+        // 明文密码因此泄漏进了 journald（实测 12 次）。
+        //
+        // 三道防线：
+        //  1) 全局 DataAccessExceptionHandler 不再输出 SQL 明细（兜底）
+        //  2) 此处前置校验，非法输入根本走不到 DB（本处）
+        //  3) 敏感字段与密码等值检测，防止把密码当姓名传（本处）
+        String account = str(body.get("username"));
+        String name = str(body.get("name"));
+        String initialPassword = str(body.get("initialPassword"));
+
+        if (account == null || account.isBlank()) {
+            throw new BizException("VALIDATION_FAILED", "缺少必填字段 username");
+        }
+        if (name != null && initialPassword != null && name.equals(initialPassword)) {
+            // 高危误配：姓名与密码相同，几乎必然是字段错位。
+            // 不把具体值写进异常消息（避免再次进入日志）。
+            throw new BizException("VALIDATION_FAILED", "name 与 initialPassword 不能相同，请检查字段是否错位");
+        }
+
+        return auth.createMember(ctx.tenantId(), account, name,
+                lng(body.get("deptId")), initialPassword,
                 ctx.operatorId(), clientIp(req), ua(req));
     }
 
