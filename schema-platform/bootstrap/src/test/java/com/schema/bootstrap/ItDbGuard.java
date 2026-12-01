@@ -95,6 +95,11 @@ public final class ItDbGuard {
                 java.util.regex.Pattern.CASE_INSENSITIVE).matcher(s).find();
     }
 
+    /** IAM 域允许全表清空的表名（2026-12-01 登记，理由见 IamTableClear）。 */
+    private static final Set<String> IAM_FULL_CLEAR_ALLOWED = Set.of(
+            "sys_user_role", "sys_role_permission", "sys_role_data_scope",
+            "sys_refresh_token", "sys_audit_log", "sys_role", "sys_dept", "sys_user");
+
     /**
      * 断言 SQL 不是「无 WHERE 的全表清空」。
      *
@@ -102,12 +107,28 @@ public final class ItDbGuard {
      * 那道闸问「这个库能不能动」，本闸问「这条语句该不该这么写」。
      * 两者都过才执行清理。
      *
+     * ## 豁免规则（2026-12-01）
+     *
+     * 1. **IAM 表**：{@code DELETE FROM sys_user} 等 8 张表允许无条件清空。
+     *    理由见 {@link IamTableClear}——IAM 是全局域，留历史数据会让
+     *    权限拒绝用例假绿；且这些表没有测试前缀列可限定。
+     * 2. **显式开关**：{@code -Dit.allow-full-table-delete=true}（应急，粒度粗）。
+     *
+     * 其它任何「无 WHERE 的 DELETE/TRUNCATE」一律拒绝。
+     *
      * @param sql 即将执行的 SQL
-     * @throws IllegalStateException 无 WHERE 清空且未显式放行
+     * @throws IllegalStateException 无 WHERE 清空且不在豁免范围
      */
     public static void assertScopedStatement(String sql) {
         if (!isFullTableWipe(sql)) return;
 
+        // 豁免 1：IAM 域的表（有明确理由，且清单固定）
+        String wiped = wipedTable(sql);
+        if (wiped != null && IAM_FULL_CLEAR_ALLOWED.contains(wiped)) {
+            return;
+        }
+
+        // 豁免 2：显式开关（应急）
         boolean override = "true".equalsIgnoreCase(System.getProperty("it.allow-full-table-delete"))
                 || "true".equalsIgnoreCase(System.getenv("IT_ALLOW_FULL_TABLE_DELETE"));
         if (override) {
@@ -119,7 +140,27 @@ public final class ItDbGuard {
                         + "  这类语句会清掉同库其他测试甚至真实数据——\n"
                         + "  2026-11-26 验收库的真实应用/模型就是这样被清掉的。\n"
                         + "  请改用带条件的清理（限定 tenant_id / 测试数据 key 前缀 / 本次创建的 id）。\n"
-                        + "  确需清全表时显式加 -Dit.allow-full-table-delete=true。");
+                        + "  IAM 的 8 张表已登记豁免（见 IamTableClear），其它表需显式加\n"
+                        + "  -Dit.allow-full-table-delete=true（应急用，粒度粗）。");
+    }
+
+    /**
+     * 从「无 WHERE 的 DELETE/TRUNCATE」里取出被清的表名（去引号，小写）。
+     *
+     * @return 表名；不是清空语句或解析不出时返回 null
+     */
+    static String wipedTable(String sql) {
+        if (sql == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^(?:DELETE\\s+FROM|TRUNCATE(?:\\s+TABLE)?)\\s+([\\w.\"]+)",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(sql.trim());
+        if (!m.find()) return null;
+        String t = m.group(1).replace("\"", "").trim().toLowerCase();
+        // 去掉 schema 前缀（public.sys_user → sys_user）
+        int dot = t.lastIndexOf('.');
+        if (dot >= 0) t = t.substring(dot + 1);
+        return t;
     }
 
     /**

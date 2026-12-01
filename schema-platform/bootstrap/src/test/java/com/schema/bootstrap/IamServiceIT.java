@@ -75,14 +75,11 @@ class IamServiceIT {
         // 「无权限应被拒绝」的用例意外通过 —— 测试失去意义。
         // 因此本 IT 依赖第一道闸（库名白名单）作为唯一保护，
         // 而不是按 key 限定（IAM 表没有可用的测试前缀列）。
-        jdbc.update("DELETE FROM sys_user_role");
-        jdbc.update("DELETE FROM sys_role_permission");
-        jdbc.update("DELETE FROM sys_role_data_scope");
-        jdbc.update("DELETE FROM sys_refresh_token");
-        jdbc.update("DELETE FROM sys_audit_log");
-        jdbc.update("DELETE FROM sys_role");
-        jdbc.update("DELETE FROM sys_dept");
-        jdbc.update("DELETE FROM sys_user");
+        // 2026-12-01：改用 IamTableClear 集中处理。
+        // 这些表在 ItDbGuard 里已登记「有意全表清空」豁免（见 IamTableClear 类注释），
+        // 因此不会被 assertScopedStatement 拒绝——但豁免清单固定，
+        // 其它任何无 WHERE 清空仍会被拦。
+        IamTableClear.clearAll(jdbc);
         // 种子：角色 + 权限点（租户 1，应用 1）
         jdbc.update("INSERT INTO sys_role (tenant_id, code, name, role_type, app_id) VALUES (1, 'app_admin', '应用管理员', 'APP', 1)");
         Long roleId = jdbc.queryForObject("SELECT id FROM sys_role WHERE tenant_id=1 AND code='app_admin'", Long.class);
