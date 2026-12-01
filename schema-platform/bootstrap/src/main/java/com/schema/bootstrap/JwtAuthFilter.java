@@ -70,7 +70,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             FilterChain chain) throws ServletException, IOException {
         String path = request.getRequestURI();
         // v0.4 双通道识别（03BE §4.1）：schema_at cookie 优先，缺失回落 Authorization Bearer
-        String accessToken = SessionCookies.read(request, SessionCookies.AT);
+        String accessToken = SessionCookies.readAccessToken(request);
         boolean viaCookie = accessToken != null && !accessToken.isBlank();
         String authHeader = request.getHeader("Authorization");
         if (!viaCookie) {

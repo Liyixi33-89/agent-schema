@@ -62,11 +62,11 @@ public class CsrfFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        String csrfCookie = SessionCookies.read(request, SessionCookies.CSRF);
+        String csrfCookie = SessionCookies.readCsrf(request);
         boolean hasCsrf = csrfCookie != null && !csrfCookie.isBlank();
         // 会话凭证判定 = AT OR RT（access 过期 refresh 仍在时双提交须仍可独立执行——03BE §4.1 ④）
-        boolean hasSession = SessionCookies.read(request, SessionCookies.AT) != null
-                || SessionCookies.read(request, SessionCookies.RT) != null;
+        boolean hasSession = SessionCookies.readAccessToken(request) != null
+                || SessionCookies.readRefreshToken(request) != null;
         String authHeader = request.getHeader("Authorization");
         boolean bearerHeader = authHeader != null && authHeader.startsWith("Bearer ");
         // Bearer 豁免限定：仅【无任何会话 cookie】时合法 Bearer 前缀头豁免（预览/嵌入通道无 cookie

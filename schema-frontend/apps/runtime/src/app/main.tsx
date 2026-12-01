@@ -18,13 +18,15 @@ import PreviewPage from '../features/preview/PreviewPage';
  import ApprovalCenter from '../features/approval/ApprovalCenter';
 import { cachedEntry, cacheEntry } from './pageCache';
 import { approvalHash, parseRuntimeHash, type RouteInfo } from './route';
+import { tenantStorageKey } from '@schema/auth-sdk';
+
 
 // v0.4 Cookie 通道：正式访问不带 getToken（schema_at 自动携带）；预览页场景由宿主另行注入 Bearer
 /** 会话失效信号桥（模块级——client 回调触发 React 状态切占位组件；App 挂载时接管）。 */
 let notifySessionExpired: (() => void) | null = null;
 const client = new RequestClient({
   baseUrl: import.meta.env.VITE_API_BASE ?? '',
-  getTenantId: () => localStorage.getItem('schema_tenant'),
+  getTenantId: () => localStorage.getItem(tenantStorageKey()),
   // 401 静默刷新失败（REFRESH_REVOKED）：置会话失效态渲染占位组件（2026-11-03 收口——
   // 不再 location.reload：停止加载业务、不反复重载、清权限快照与 Schema 缓存防旧数据/跨会话残留）
   onSessionExpired: () => { notifySessionExpired?.(); },

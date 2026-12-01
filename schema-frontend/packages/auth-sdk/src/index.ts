@@ -18,11 +18,49 @@
  * 在请求头共存，只是读取与清除侧不再混用）。
  */
 
-/** 双提交头：读 schema_csrf cookie（非 HttpOnly——可读是设计要求）。
- *  同名 Cookie 并存（主站 Path=/ 与验收面 Path=/accept/）时取最具体路径的一枚。 */
-export function csrfHeaderValue(cookiePath: string = '/'): string | null {
-  const m = document.cookie.match(/(?:^|;\s*)schema_csrf=([^;]+)/);
-  return m ? decodeURIComponent(m[1]) : null;
+/**
+ * 当前环境的 CSRF Cookie 名（2026-11-30 P1：环境命名隔离）。
+ *
+ * 后端按部署配置决定前缀：
+ *   主站   schema         -> schema_csrf
+ *   验收   schema_accept  -> schema_accept_csrf
+ *
+ * 前端从构建期 `VITE_API_BASE` 推导（`/accept` -> `schema_accept_csrf`）。
+ * 必须与后端前缀一致——两边都改才算完成，单改一边登录全崩。
+ *
+ * 为什么不再靠「按路径取最具体的一枚」：
+ * `document.cookie` 不暴露 Path，无法可靠判断值来自哪个路径。
+ * 原先正则在主站与验收并存时行为不确定。改名后两条 Cookie 名字不同，天然不冲突。
+ */
+const CSRF_COOKIE_NAME: string = (() => {
+  const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? '';
+  return /^\/accept\b/.test(base) ? 'schema_accept_csrf' : 'schema_csrf';
+})();
+
+/** 供测试与调试查看当前生效的 CSRF Cookie 名。 */
+export function csrfCookieName(): string {
+  return CSRF_COOKIE_NAME;
+}
+
+/**
+ * 双提交头：读**当前环境**的 csrf cookie（非 HttpOnly——可读是设计要求）。
+ *
+ * 2026-11-30 修复（用户指出的缺陷 2）：原实现硬编码 `schema_csrf` 取第一个匹配，
+ * `cookiePath` 参数接收了却完全没用。现按环境名精确读取。
+ *
+ * @param _cookiePath 保留参数以兼容既有调用点；改名后不再需要按路径筛选
+ */
+export function csrfHeaderValue(_cookiePath: string = '/'): string | null {
+  // 不用正则：Cookie 名固定为字母/下划线，直接按 '; ' 切分比对，避免转义问题
+  const pairs = document.cookie ? document.cookie.split('; ') : [];
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=');
+    if (eq < 0) continue;
+    if (pair.slice(0, eq) === CSRF_COOKIE_NAME) {
+      return decodeURIComponent(pair.slice(eq + 1));
+    }
+  }
+  return null;
 }
 
 /** 会话存在性探测（schema_at 不可读——以服务端 GET /api/me 200/401 为准；本地仅判 csrf 有无做首屏过渡）。 */
@@ -51,15 +89,37 @@ function envKey(baseUrl: string): string {
   return envCookiePath(baseUrl).replace(/^\/+|\/+$/g, '') || 'root';
 }
 
-/** 主动清除 csrf 残留（登出兜底——HttpOnly 两枚只能服务端清）。
- *  按环境 Cookie 路径清理；主站与验收面同名 Cookie 并存时两端各清各的。
- *  路径清理后再兜底清一次根路径（历史残留——proxy_cookie_path 生效前的旧 Cookie）。 */
+/**
+ * 租户键名（localStorage，按环境隔离）——2026-11-30 P1。
+ *
+ * 主站与验收同源共享 localStorage，原先都用 `schema_tenant`，
+ * 在一个环境切租户会影响另一个。验收改用 `schema_accept_tenant`，
+ * 主站保持原名（不破坏既有用户数据）。
+ */
+export function tenantStorageKey(): string {
+  const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? '';
+  return /^\/accept\b/.test(base) ? 'schema_accept_tenant' : 'schema_tenant';
+}
+
+/** 展示用账号名键（同样按环境隔离）。 */
+export function accountStorageKey(): string {
+  const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? '';
+  return /^\/accept\b/.test(base) ? 'schema_accept_account' : 'schema_account';
+}
+
+/**
+ * 主动清除**当前环境**的 csrf cookie（登出兜底——HttpOnly 两枚只能服务端清）。
+ *
+ * 2026-11-30 修复（用户指出的缺陷 3）：原实现在清完环境路径后还有
+ * `if (path !== '/')` 兜底去清 `Path=/`，会**连带清掉主站 CSRF**，
+ * 与「各环境互不干扰」目标矛盾。
+ *
+ * 现在只清当前环境的 Cookie 名与 Path，不再碰其它环境。
+ * 改名前的历史残留由运维脚本一次性处理，不由普通登出顺手清理。
+ */
 export function clearCsrfCookie(baseUrl = ''): void {
   const path = envCookiePath(baseUrl);
-  document.cookie = `schema_csrf=; Max-Age=0; Path=${path}`;
-  if (path !== '/') {
-    document.cookie = 'schema_csrf=; Max-Age=0; Path=/';
-  }
+  document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=${path}`;
 }
 
 /** 认证请求公共头（Cookie 通道：csrf 双提交 + 租户路由提示）。 */
@@ -75,7 +135,8 @@ export function authHeaders(extra?: Record<string, string>): Record<string, stri
   const csrf = csrfHeaderValue();
   if (csrf) h['X-CSRF-Token'] = csrf;
   deleteAnyCase(h, 'x-tenant-id');
-  const tenant = localStorage.getItem('schema_tenant');
+  // 2026-11-30 P1：租户键按环境隔离，避免主站/验收互相串扰
+  const tenant = localStorage.getItem(tenantStorageKey());
   if (tenant) h['X-Tenant-Id'] = tenant;
   return h;
 }

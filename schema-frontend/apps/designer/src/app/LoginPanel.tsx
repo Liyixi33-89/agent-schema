@@ -5,6 +5,8 @@
 import React from 'react';
 import { Button, Card, Form, Input, message } from 'antd';
 import { api } from '../shared/api';
+import { accountStorageKey, tenantStorageKey } from '@schema/auth-sdk';
+
 
 export default function LoginPanel({ onLogin }: { onLogin: (account: string) => void }): React.ReactElement {
   const [form] = Form.useForm();
@@ -17,8 +19,8 @@ export default function LoginPanel({ onLogin }: { onLogin: (account: string) => 
         try {
           await api.login(v.account, v.password);
           sessionStorage.setItem('schema_session', '1');
-          localStorage.setItem('schema_account', v.account);
-          localStorage.setItem('schema_tenant', localStorage.getItem('schema_tenant') ?? '1');
+          localStorage.setItem(accountStorageKey(), v.account);
+          localStorage.setItem(tenantStorageKey(), localStorage.getItem(tenantStorageKey()) ?? '1');
           onLogin(v.account);
         } catch (e) {
           message.error((e as Error).message);

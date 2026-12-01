@@ -85,7 +85,7 @@ public class AuthController {
     public Map<String, Object> refresh(@RequestBody(required = false) Map<String, Object> body,
             HttpServletRequest req, HttpServletResponse resp) {
         // v0.4：零 body（schema_rt cookie 自动携带）；过渡期兼容旧 body 传 refreshToken 的调用方
-        String refreshToken = SessionCookies.read(req, SessionCookies.RT);
+        String refreshToken = SessionCookies.readRefreshToken(req);
         if ((refreshToken == null || refreshToken.isBlank()) && body != null) {
             refreshToken = str(body.get("refreshToken"));
         }
@@ -97,7 +97,7 @@ public class AuthController {
     public Map<String, Object> logout(@RequestBody(required = false) Map<String, Object> body,
             HttpServletRequest req, HttpServletResponse resp) {
         // v0.4：零 body（schema_rt cookie 携带；兼容旧 body）
-        String refreshToken = SessionCookies.read(req, SessionCookies.RT);
+        String refreshToken = SessionCookies.readRefreshToken(req);
         if ((refreshToken == null || refreshToken.isBlank()) && body != null) {
             refreshToken = str(body.get("refreshToken"));
         }

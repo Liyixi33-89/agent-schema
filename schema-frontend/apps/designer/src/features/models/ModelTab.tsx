@@ -27,6 +27,8 @@ import {
 } from './modelTabShared';
 import FieldEditorDrawer from './FieldEditorDrawer';
 import { ConflictModal, SaveConfirmModal, VersionsDrawer, serverDraftOf } from './ModelDialogs';
+import { tenantStorageKey } from '@schema/auth-sdk';
+
 
 export default function ModelTab({ api, appId }: { api: ApiClient; appId: number }): React.ReactElement {
   const [models, setModels] = React.useState<ModelSummary[] | null>(null);
@@ -66,7 +68,7 @@ export default function ModelTab({ api, appId }: { api: ApiClient; appId: number
   // 连线预填（画布连线 → 字段抽屉 relation 预填；null=常规打开）
   const [presetRelation, setPresetRelation] = React.useState<{ targetModelId: string } | null>(null);
 
-  const tenantId = localStorage.getItem('schema_tenant') ?? '1';
+  const tenantId = localStorage.getItem(tenantStorageKey()) ?? '1';
   /** 画布坐标合理域上限——超出视为旧草稿退化（单行超宽），自动重排（视图态非业务数据）。 */
   const CANVAS_LIMIT = 8000;
   // 请求序号（异步一致性）：切换模型/应用后旧响应晚到不得覆盖新选中对象的编辑态
