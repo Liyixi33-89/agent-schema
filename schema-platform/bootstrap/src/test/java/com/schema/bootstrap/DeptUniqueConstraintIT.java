@@ -1,6 +1,7 @@
 package com.schema.bootstrap;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.datasource.username=${IT_DB_USER:schema_dev}",
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class DeptUniqueConstraintIT {
 
     private static final long TENANT = 922;

@@ -9,6 +9,7 @@ import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
 import com.schema.platform.common.web.BizException;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}",
         "spring.flyway.clean-disabled=false"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class IamServiceIT {
 
     private static final TenantInfo T1 = new TenantInfo(1, 1, 1);

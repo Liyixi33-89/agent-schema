@@ -6,6 +6,7 @@ import com.schema.page.application.PreviewGrantService;
 import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         // ⚠️ 生产必须保持默认 true。
         "flow.model-ownership.enabled=false"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class PageSecurityChainIT {
 
     @Autowired

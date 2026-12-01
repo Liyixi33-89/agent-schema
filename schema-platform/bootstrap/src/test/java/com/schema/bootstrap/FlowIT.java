@@ -12,6 +12,7 @@ import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
 import com.schema.platform.common.web.BizException;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -66,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         // ⚠️ 生产必须保持默认 true——关闭等于允许对孤儿模型继续发起流程。
         "flow.model-ownership.enabled=false"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class FlowIT {
 
     private static final long TENANT = 921;
