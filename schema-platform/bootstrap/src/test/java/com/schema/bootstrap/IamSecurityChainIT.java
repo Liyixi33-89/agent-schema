@@ -77,14 +77,8 @@ class IamSecurityChainIT {
         // 本 IT 断言的是「无权限必须被拒绝」。IAM 是全局域，留任意历史
         // role/permission/data_scope 都可能让拒绝用例意外通过（假绿）。
         // 因此依赖第一道闸（库名白名单）作为保护，不做 key 限定。
-        jdbc.update("DELETE FROM sys_user_role");
-        jdbc.update("DELETE FROM sys_role_permission");
-        jdbc.update("DELETE FROM sys_role_data_scope");
-        jdbc.update("DELETE FROM sys_refresh_token");
-        jdbc.update("DELETE FROM sys_audit_log");
-        jdbc.update("DELETE FROM sys_role");
-        jdbc.update("DELETE FROM sys_dept");
-        jdbc.update("DELETE FROM sys_user");
+        // 2026-12-01：改用 IamTableClear 集中处理（这些表在 ItDbGuard 已登记豁免）。
+        IamTableClear.clearAll(jdbc);
 
         // 种子：org_admin 角色携带 org:manage 权限点（租户 1，应用 1）
         jdbc.update("INSERT INTO sys_role (tenant_id, code, name, role_type, app_id) "
