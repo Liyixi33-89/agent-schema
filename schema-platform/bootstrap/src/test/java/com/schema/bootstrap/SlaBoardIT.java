@@ -2,6 +2,7 @@ package com.schema.bootstrap;
 
 import com.schema.iam.infrastructure.security.JwtCodec;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -43,6 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}",
         "spring.flyway.clean-disabled=false"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class SlaBoardIT {
 
     private static final long T = 882;   // 独立测试租户隔离号段

@@ -2,6 +2,7 @@ package com.schema.bootstrap;
 
 import com.schema.file.domain.storage.ObjectStorage;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.flyway.clean-disabled=false",
         "file.local-dir=./data/files-contract-test"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class ObjectStorageContractIT {
 
     @Autowired

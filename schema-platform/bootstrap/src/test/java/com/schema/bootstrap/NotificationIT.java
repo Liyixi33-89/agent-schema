@@ -4,6 +4,7 @@ import com.schema.notification.application.NotificationService;
 import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.fail;
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}",
         "spring.flyway.clean-disabled=false"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class NotificationIT {
 
     private static final long TENANT = 883;

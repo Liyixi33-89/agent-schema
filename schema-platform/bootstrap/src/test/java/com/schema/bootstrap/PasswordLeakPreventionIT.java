@@ -1,6 +1,7 @@
 package com.schema.bootstrap;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.username=${IT_DB_USER:schema_dev}",
         "spring.datasource.password=${IT_DB_PASS:schema_local_only}"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class PasswordLeakPreventionIT {
 
     @Autowired

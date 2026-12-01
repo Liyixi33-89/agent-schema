@@ -9,6 +9,7 @@ import com.schema.platform.common.tenant.TenantContext;
 import com.schema.platform.common.tenant.TenantInfo;
 import com.schema.platform.common.web.BizException;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.flyway.clean-disabled=false",
         "file.local-dir=./target/test-files"
 })
+@ExtendWith(ItDbGuardCondition.class)
 class FileServiceIT {
 
     private static final TenantInfo T1 = new TenantInfo(1, 1, 1);

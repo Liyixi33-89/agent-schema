@@ -3,17 +3,30 @@
  * HttpOnly Cookie 通道——匿名 csrf 初始化 + 登录后本地仅存展示用账号名。
  */
 import React from 'react';
-import { Button, Card, Form, Input, message } from 'antd';
+import { Alert, Button, Card, Form, Input, message } from 'antd';
 import { api } from '../shared/api';
-import { accountStorageKey, tenantStorageKey } from '@schema/auth-sdk';
+import {
+  accountStorageKey,
+  consumeExpiryReason,
+  expiryReasonMessage,
+  tenantStorageKey,
+} from '@schema/auth-sdk';
 
 
 export default function LoginPanel({ onLogin }: { onLogin: (account: string) => void }): React.ReactElement {
   const [form] = Form.useForm();
   const [loading, setLoading] = React.useState(false);
+  // 会话过期原因（2026-12-01）：闲置 30min / 绝对 12h 到期时告知用户，
+  // 否则用户会以为系统故障。读取即清除——只显示一次。
+  const [expiryNotice] = React.useState<string | null>(
+    () => expiryReasonMessage(consumeExpiryReason()));
   React.useEffect(() => { void api.initCsrf(); }, []);   // 匿名 csrf（登录 CSRF 防护）
   return (
     <Card title="Schema 设计器 · 登录" style={{ maxWidth: 380, margin: '80px auto' }}>
+      {expiryNotice && (
+        <Alert type="warning" showIcon message={expiryNotice}
+               style={{ marginBottom: 16 }} data-testid="expiry-notice" />
+      )}
       <Form form={form} onFinish={async (v: { account: string; password: string }) => {
         setLoading(true);
         try {
