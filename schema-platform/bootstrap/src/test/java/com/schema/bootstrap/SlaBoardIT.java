@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
 
@@ -162,22 +163,45 @@ class SlaBoardIT {
     @Test
     void 维护窗口从分母扣除() throws Exception {
         cleanSlate();
-        // 平台级维护窗口 60 分钟（tenant_id=0）→ excludedMaintenanceMinutes=60
-        jdbc.update("INSERT INTO ops_maintenance_window "
-                + "(tenant_id, title, start_at, end_at, announced_at, status) "
-                + "VALUES (0, 'IT 平台维护', now() - interval '2 hours', now() - interval '1 hour', "
-                + "now() - interval '80 hours', 'DONE')");
+
+        // ⚠️ 时区边界修复（2026-12-01）：
+        //
+        // 原实现用 `now() - interval '2 hours'` ~ `now() - interval '1 hour'` 造数据，
+        // 再用 `OffsetDateTime.now(UTC)` 取年月去查询服务端。
+        // 服务端按 UTC 月的 [monthStart, monthEnd) 裁剪维护窗口（OpsController:245-255），
+        // 因此当 UTC 处于**月初 0~2 点**时（如 12-01 01:34），
+        // 窗口起点 now()-2h 会落到上月（11-30 23:34），
+        // 只有终点那部分被计入本月 → excludedMinutes 变成 31 而非 60。
+        //
+        // 这个缺陷每月 1 号 UTC 00:00-02:00 必然触发，与业务逻辑无关，纯属测试的
+        // 「用相对当前时间造数据」与「按月聚合」两个口径在边界处冲突。
+        //
+        // 修复：把维护窗口钉在**本月 UTC 中间**（15 日附近），远离任何月边界。
+        // 这样窗口整体落在查询月内，跨月裁剪不可能发生。
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        String year = String.valueOf(now.getYear());
-        String month = String.valueOf(now.getMonthValue());
+        YearMonth ym = YearMonth.of(now.getYear(), now.getMonthValue());
+
+        // 锚点：本月 15 日 12:00 UTC。任意月份都安全（15±1 日不可能跨月）
+        OffsetDateTime anchor = ym.atDay(15).atTime(12, 0).atOffset(ZoneOffset.UTC);
+        OffsetDateTime winStart = anchor.minusHours(2);   // 15日 10:00
+        OffsetDateTime winEnd = anchor.minusHours(1);     // 15日 11:00
+        // announced_at 需满足「72h 提前量」纪律校验
+        OffsetDateTime announced = winStart.minusHours(80);
+
+        jdbc.update("INSERT INTO ops_maintenance_window "
+                        + "(tenant_id, title, start_at, end_at, announced_at, status) "
+                        + "VALUES (0, 'IT 平台维护', ?, ?, ?, 'DONE')",
+                winStart, winEnd, announced);
+
+        String year = String.valueOf(ym.getYear());
+        String month = String.valueOf(ym.getMonthValue());
         mvc.perform(get("/api/ops/sla/monthly").param("year", year).param("month", month)
                         .header("Authorization", "Bearer " + access(adminId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.excludedMaintenanceMinutes").value(60))
-                // 分母扣除了 60：总分钟 - 60
+                // 分母扣除 60：总分钟 - 60
                 .andExpect(jsonPath("$.effectiveMinutes")
-                        .value(java.time.YearMonth.of(now.getYear(), now.getMonthValue())
-                                .lengthOfMonth() * 24L * 60L - 60));
+                        .value(ym.lengthOfMonth() * 24L * 60L - 60));
         jdbc.update("DELETE FROM ops_maintenance_window WHERE tenant_id=0 AND title='IT 平台维护'");
     }
 
