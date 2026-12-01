@@ -362,17 +362,89 @@ async function doRefreshRequest(baseUrl: string): Promise<boolean> {
             credentials: 'same-origin',
             headers: authHeaders(),
           });
-          if (!retry.ok) return false;
+          if (!retry.ok) {
+            recordExpiryReason(baseUrl, retry);
+            return false;
+          }
           channelFor(baseUrl)?.postMessage({ type: 'refreshed' } satisfies AuthChannelMessage);
           return true;
         }
       }
+      recordExpiryReason(baseUrl, resp);
       return false;
     }
     channelFor(baseUrl)?.postMessage({ type: 'refreshed' } satisfies AuthChannelMessage);
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * 记录「为什么被登出」以便登录页给用户看（2026-12-01）。
+ *
+ * 背景：会话期限新增两个错误码——
+ * - `SESSION_ABSOLUTE_EXPIRED`（绝对 12h 到期）
+ * - `SESSION_IDLE_EXPIRED`（闲置 30min 超时）
+ *
+ * 这两个和 `REFRESH_REVOKED` 都返回 401，`silentRefresh` 一律返回 false
+ * 由调用方跳登录。功能上没问题，但用户不知道**原因**，
+ * 会以为是系统故障——尤其「闲置超时」这种用户其实没做错事的场景。
+ *
+ * 实现：把原因写进 `sessionStorage`（**不是 localStorage**——
+ * 会话级即可，关标签页就清；也避免主站/验收串数据，因为键含环境前缀）。
+ * 登录页读取后显示提示并清除。
+ *
+ * 注意：这里**只记录原因码，不记录任何凭据**。
+ */
+function recordExpiryReason(baseUrl: string, resp: Response): void {
+  if (resp.status !== 401) return;   // 只有 401 才是会话失效，其它错误不误导用户
+  resp.clone().json().then((raw: unknown) => {
+    const code = (raw as { code?: string })?.code;
+    if (code !== 'SESSION_ABSOLUTE_EXPIRED' && code !== 'SESSION_IDLE_EXPIRED') {
+      return;   // 其它原因（如 REFRESH_REVOKED）保持原有文案
+    }
+    try {
+      sessionStorage.setItem(expiryReasonKey(baseUrl), code);
+    } catch {
+      // 隐私模式可能禁用 sessionStorage——静默失败，不影响登出流程
+    }
+  }).catch(() => {
+    // 响应体不是 JSON 时忽略
+  });
+}
+
+/** 会话过期原因的 sessionStorage 键（按环境隔离）。 */
+export function expiryReasonKey(baseUrl = ''): string {
+  const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? baseUrl;
+  return /^\/accept\b/.test(base) ? 'schema_accept_expiry_reason' : 'schema_expiry_reason';
+}
+
+/**
+ * 读取并清除过期原因（登录页调用一次）。
+ *
+ * @returns `SESSION_ABSOLUTE_EXPIRED` / `SESSION_IDLE_EXPIRED` / null
+ */
+export function consumeExpiryReason(baseUrl = ''): string | null {
+  const key = expiryReasonKey(baseUrl);
+  try {
+    const v = sessionStorage.getItem(key);
+    if (v) sessionStorage.removeItem(key);
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+/** 过期原因的中文提示文案（登录页用）。 */
+export function expiryReasonMessage(code: string | null): string | null {
+  switch (code) {
+    case 'SESSION_ABSOLUTE_EXPIRED':
+      return '会话已达最长时限，请重新登录';
+    case 'SESSION_IDLE_EXPIRED':
+      return '长时间未操作，请重新登录';
+    default:
+      return null;
   }
 }
 

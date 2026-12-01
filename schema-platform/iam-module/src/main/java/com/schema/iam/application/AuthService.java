@@ -37,15 +37,19 @@ public class AuthService {
     private final JwtCodec jwt;
     private final org.springframework.beans.factory.ObjectProvider<SeatGrantGuard> seatGuard;
     private final org.springframework.context.ApplicationEventPublisher events;
+    /** 会话期限闸（2026-12-01）：绝对 12h / 闲置 30min。 */
+    private final SessionLimitGuard sessionLimits;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     public AuthService(IamRepository iam, JwtCodec jwt,
             @Autowired(required = false) org.springframework.beans.factory.ObjectProvider<SeatGrantGuard> seatGuard,
-            org.springframework.context.ApplicationEventPublisher events) {
+            org.springframework.context.ApplicationEventPublisher events,
+            SessionLimitGuard sessionLimits) {
         this.iam = iam;
         this.jwt = jwt;
         this.seatGuard = seatGuard;
         this.events = events;
+        this.sessionLimits = sessionLimits;
     }
 
     // ---------- 登录（§A.1） ----------
@@ -131,6 +135,11 @@ public class AuthService {
         if ("DISABLED".equals(user.status())) {
             throw BizException.refreshRevoked();
         }
+        // 会话期限校验（2026-12-01）：绝对 12h / 闲置 30min。
+        // ⚠️ 必须在 consumeRefreshToken **之前**——否则过期会话已经把 token 消费掉，
+        //    用户下次重试会撞 REFRESH_REVOKED（错误码不准确，前端提示会误导）。
+        // 豁免账号（admin/accept_admin）跳过，便于运维。
+        sessionLimits.assertWithinLimits(user.account(), row, OffsetDateTime.now());
         // 滚动：原子一次性消费；失败时查容忍窗口（多标签并发刷新不误踢）
         // ——refreshConsumedAt 只认「滚动消费」时间戳（登出/改密吊销行 consumed_at 为空不进窗口，
         //   否则登出后 10s 内重放旧 token 可恢复会话——2026-11-03 收口实测暴露）

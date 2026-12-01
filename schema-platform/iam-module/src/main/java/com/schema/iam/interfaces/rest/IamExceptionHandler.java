@@ -23,7 +23,11 @@ public class IamExceptionHandler {
     public ResponseEntity<Map<String, Object>> biz(BizException e) {
         String traceId = UUID.randomUUID().toString();
         HttpStatus status = switch (e.code()) {
-            case "UNAUTHORIZED", "REFRESH_REVOKED" -> HttpStatus.UNAUTHORIZED;
+            // SESSION_ABSOLUTE_EXPIRED / SESSION_IDLE_EXPIRED（2026-12-01）：
+            // 会话期限到期与 REFRESH_REVOKED 同语义——前端按 401 清态跳登录，
+            // 只是提示文案不同（"会话已达最长时限" / "长时间未操作"）。
+            case "UNAUTHORIZED", "REFRESH_REVOKED",
+                 "SESSION_ABSOLUTE_EXPIRED", "SESSION_IDLE_EXPIRED" -> HttpStatus.UNAUTHORIZED;
             case "ACCOUNT_LOCKED" -> HttpStatus.LOCKED;   // 423
             case "TENANT_MISMATCH", "PERM_DENIED", "PASSWORD_CHANGE_REQUIRED" -> HttpStatus.FORBIDDEN;
             case "USER_NOT_FOUND", "ROLE_NOT_FOUND" -> HttpStatus.NOT_FOUND;

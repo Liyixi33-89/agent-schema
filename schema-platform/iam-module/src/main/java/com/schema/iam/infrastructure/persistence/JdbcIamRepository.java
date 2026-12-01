@@ -295,7 +295,8 @@ public class JdbcIamRepository implements IamRepository {
     @Override
     public Optional<Map<String, Object>> findRefreshRow(String tokenHash) {
         return jdbc.queryForList(
-                "SELECT tenant_id, user_id, revoked, expires_at FROM sys_refresh_token WHERE token_hash=?",
+                "SELECT tenant_id, user_id, revoked, expires_at, created_at, last_used_at "
+                        + "FROM sys_refresh_token WHERE token_hash=?",
                 tokenHash).stream().findFirst();
     }
 
@@ -311,8 +312,10 @@ public class JdbcIamRepository implements IamRepository {
     @Override
     public boolean consumeRefreshToken(String tokenHash) {
         // 条件 UPDATE：只有未吊销行会被置 revoked——并发刷新同一 token 仅一个事务返回 true；
-        // consumed_at 记录首次消费时间（v0.4 ±10s 容忍窗口判定输入）
-        return jdbc.update("UPDATE sys_refresh_token SET revoked=true, revoked_at=now(), consumed_at=now() "
+        // consumed_at 记录首次消费时间（v0.4 ±10s 容忍窗口判定输入）；
+        // last_used_at 记录最后活动时间（2026-12-01 闲置期限基准）
+        return jdbc.update("UPDATE sys_refresh_token SET revoked=true, revoked_at=now(), consumed_at=now(), "
+                + "last_used_at=now() "
                 + "WHERE token_hash=? AND revoked=false AND expires_at > now()", tokenHash) == 1;
     }
 
